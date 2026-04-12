@@ -13,7 +13,7 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.naive_bayes import GaussianNB
 from sklearn.metrics import roc_auc_score, accuracy_score, f1_score
 from augment_utils import supply_smote, supply_weight, supply_noise, supply_latent_smote
-import CPSC
+from CPSC import CPSC
 
 
 if __name__ == '__main__':
@@ -140,9 +140,8 @@ if __name__ == '__main__':
                 x_cal_train = np.row_stack([x_low_cal, x_most_common])
                 y_cal_train = np.concatenate([np.ones(len(x_low_cal)), np.zeros(len(x_most_common))])
                 
-                cpsc = CPSC.CPSC(delta,0.5,temperature) # delta,epsilon,temperature
-                cpsc.fit(x_proper_train=x_low_generated, y_proper_train=np.ones(len(x_low_generated)), 
-                            x_cal_train = x_cal_train, y_cal_train=y_cal_train)
+                cpsc = CPSC(delta,0.5,temperature) # delta,epsilon,temperature
+                cpsc.fit(x_cal_train = x_cal_train, y_cal_train=y_cal_train)
                 exce_labeled_idx, p_value_exce = cpsc.CPSC_clean(x_new = x_low_generated, excellent_labeled_threshold = 0.9)
                 x_low_generated_exce = x_low_generated[exce_labeled_idx] # excellent generated samples
                 
@@ -168,7 +167,7 @@ if __name__ == '__main__':
             clean_times = clean_times + 1
 
             for idx in range(len(model_names)):
-                print('Model: ',model_names[idx])
+                #print('Model: ',model_names[idx])
                 name = model_names[idx]
                 mdl_raw = models[idx]
                 mdl_clean = models[idx]

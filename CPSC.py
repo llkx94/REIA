@@ -12,7 +12,7 @@ class CPSC():
 
     pass
 
-    def fit(self, x_proper_train, y_proper_train, x_cal_train, y_cal_train):
+    def fit(self, x_cal_train, y_cal_train):
         '''
         This function fit the CPSC model with the data and labels given by users
         :param X: the feature matrix of train set with shape (N, D), np.array
@@ -32,12 +32,8 @@ class CPSC():
         self.A_train = []
         self.A_test = []
 
-
-        y_proper_train = y_proper_train.reshape(-1, )
         y_cal_train = y_cal_train.reshape(-1, )
 
-        #y_train = np.concatenate([y_proper_train, y_cal_train])
-        #x_train = np.concatenate([x_proper_train, x_cal_train])
         y_train = y_cal_train
         x_train = x_cal_train
         classes, self.class_count = np.unique(y_train, return_counts=True)

@@ -12,7 +12,7 @@ from sklearn.discriminant_analysis import QuadraticDiscriminantAnalysis
 from sklearn.metrics import roc_auc_score, accuracy_score, precision_recall_curve, auc, f1_score
 from diffusion_augmentation import supply_diffusion
 from augment_utils import supply_smote, supply_weight, supply_noise, supply_latent_smote
-import CPSC
+from CPSC import CPSC
 
 
 if __name__ == '__main__':
@@ -96,8 +96,7 @@ if __name__ == '__main__':
                         y_cal_train = np.concatenate([np.ones(len(x_positive_cal)), np.zeros(len(x_negative))])
                         
                         cpsc = CPSC(delta,0.5,temperature) # delta,epsilon,temperature
-                        cpsc.fit(x_proper_train=x_positive_generated, y_proper_train=np.ones(len(x_positive_generated)), 
-                                 x_cal_train = x_cal_train, y_cal_train=y_cal_train)
+                        cpsc.fit(x_cal_train = x_cal_train, y_cal_train=y_cal_train)
                         exce_labeled_idx, p_value_exce = cpsc.CPSC_clean(x_new = x_positive_generated, excellent_labeled_threshold = 0.9)
                         x_positive_generated_exce = x_positive_generated[exce_labeled_idx] # excellent generated samples
                         
@@ -119,7 +118,7 @@ if __name__ == '__main__':
                     models = [knn_base]
                     model_names = ['KNN']
                     for idx in range(len(model_names)):
-                        print('Model: ',model_names[idx])
+                        #print('Model: ',model_names[idx])
                         name = model_names[idx]
                         mdl_imbalance = models[idx]
                         mdl_raw = models[idx]
