@@ -17,18 +17,22 @@ from augment_utils import supply_smote, supply_weight, supply_noise, supply_late
 from CPSC import CPSC
 
 if __name__ == '__main__':
-    all_dataset_raw = np.row_stack([np.load('Data/TCGA/TCGA_X_log1p_top2000genes_minority_removed.npy')])
+    all_dataset_raw = np.vstack([np.load('Data/TCGA/TCGA_X_log1p_top2000genes_minority_removed.npy')])
     all_label = np.concatenate([np.load('Data/TCGA/TCGA_Y_minority_removed.npy')])
-
-    scaler.fit(all_dataset_raw)
-    all_dataset = scaler.transform(all_dataset_raw)
     
     for repeat in range(20):
         # devide all data into train,val and test sets
-        x_train, x_test_val, y_train, y_test_val = train_test_split(all_dataset, all_label,test_size=0.4, stratify = all_label, 
+        x_train_raw, x_test_val_raw, y_train, y_test_val = train_test_split(all_dataset_raw, all_label,test_size=0.4, stratify = all_label, 
                                                                      shuffle=True, random_state=9001+repeat)
-        x_val, x_test, y_val, y_test = train_test_split(x_test_val, y_test_val, test_size=0.5, stratify = y_test_val,
+        x_val_raw, x_test_raw, y_val, y_test = train_test_split(x_test_val_raw, y_test_val, test_size=0.5, stratify = y_test_val,
                                                         random_state=9001+repeat)
+
+        # 只用训练集拟合 scaler，再 transform 到三个集合
+        scaler = StandardScaler()
+        scaler.fit(x_train_raw)
+        x_train = scaler.transform(x_train_raw)
+        x_val   = scaler.transform(x_val_raw)
+        x_test  = scaler.transform(x_test_raw)
 
         label_counts = Counter(y_train)
         y_most_common = label_counts.most_common(1)[0]
@@ -60,14 +64,14 @@ if __name__ == '__main__':
         # baseline
         for label in other_labels:
             x_low = x_train[y_train == label] #x_positive_down
-            x_low_cal = np.row_stack([x_low]) # Calibrate samples #x_positive_cal
+            x_low_cal = np.vstack([x_low]) # Calibrate samples #x_positive_cal
 
             x_noise_generated = supply_noise(x_low = x_low_cal, x_most_common = x_most_common)['generated']
-            x_noise_final = np.row_stack([x_noise_final, x_noise_generated])
+            x_noise_final = np.vstack([x_noise_final, x_noise_generated])
             y_noise_final = np.concatenate([y_noise_final, np.ones(len(x_noise_generated)) * label])
             
             x_weight_generated = supply_weight(x_low = x_low_cal, x_most_common = x_most_common)['generated']
-            x_weight_final = np.row_stack([x_weight_final, x_weight_generated])
+            x_weight_final = np.vstack([x_weight_final, x_weight_generated])
             y_weight_final = np.concatenate([y_weight_final, np.ones(len(x_weight_generated)) * label])
         
         for delta in deltas:
@@ -79,8 +83,9 @@ if __name__ == '__main__':
                 
                 for label in other_labels:
                     x_low = x_train[y_train == label] #x_positive_down
-                    x_low_cal = np.row_stack([x_low]) # Calibrate samples #x_positive_cal
+                    x_low_cal = np.vstack([x_low]) # Calibrate samples #x_positive_cal
                     x_low_uncleaned = [] # uncleaned generated samples #x_positive_uncleaned
+                    get_raw_data = 0
 
                     while True:
                         #SMOTE
@@ -100,12 +105,12 @@ if __name__ == '__main__':
 
                         if get_raw_data == 0:
                             x_low_uncleaned = x_low_generated
-                            x_raw_final = np.row_stack([x_raw_final, x_low_uncleaned])
+                            x_raw_final = np.vstack([x_raw_final, x_low_uncleaned])
                             y_raw_final = np.concatenate([y_raw_final, np.ones(len(x_low_uncleaned)) * label])
                             
                             get_raw_data = 1
 
-                        x_cal_train = np.row_stack([x_low_cal, x_most_common])
+                        x_cal_train = np.vstack([x_low_cal, x_most_common])
                         y_cal_train = np.concatenate([np.ones(len(x_low_cal)), np.zeros(len(x_most_common))])
                         
                         cpsc = CPSC(delta,0.5,temperature) # delta,epsilon,temperature
@@ -113,16 +118,21 @@ if __name__ == '__main__':
                         exce_labeled_idx, p_value_exce = cpsc.CPSC_clean(x_new = x_low_generated, excellent_labeled_threshold = 0.9)
                        
                         x_low_generated_exce = x_low_generated[exce_labeled_idx] # excellent generated samples
+
+                        # stop iterating if no synthetic sample is retained this round (avoid infinite loop)
+                        if len(exce_labeled_idx) == 0:
+                            print(f"!!! [WARNING] no synthetic sample retained this round; stopping early (kept={len(x_low_cal)}, target={int(len(x_most_common) * break_threshold_low)}, delta={delta}, T={temperature}, label={label})")
+                            break
                         #print("exce rate: ", len(x_low_generated_exce)/len(x_low_generated))
 
-                        x_low_cal = np.row_stack([x_low_cal, x_low_generated_exce])
+                        x_low_cal = np.vstack([x_low_cal, x_low_generated_exce])
 
                         #last round
                         if len(x_low_cal) >= len(x_most_common) * break_threshold_low :
                             break
                 
 
-                    x_final = np.row_stack([x_final, x_low_cal])
+                    x_final = np.vstack([x_final, x_low_cal])
                     y_final = np.concatenate([y_final, np.ones(len(x_low_cal)) * label])
                     
                 #Initialize the models to be tested

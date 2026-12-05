@@ -5,20 +5,15 @@ from sklearn.preprocessing import StandardScaler
 from collections import Counter
 scaler = StandardScaler()
 from sklearn.model_selection import train_test_split
-from sklearn.ensemble import RandomForestClassifier
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.ensemble import GradientBoostingClassifier
-from sklearn.svm import SVC
-from sklearn.neural_network import MLPClassifier
-from sklearn.naive_bayes import GaussianNB
 from sklearn.metrics import roc_auc_score, accuracy_score, f1_score
 from augment_utils import supply_smote, supply_weight, supply_noise, supply_latent_smote
 from CPSC import CPSC
 
 
 if __name__ == '__main__':
-    all_dataset_raw = np.row_stack([np.load('Data/TCGA_X_log1p_top2000genes_minority_removed.npy')])
-    all_label = np.concatenate([np.load('Data/TCGA_Y_minority_removed.npy')])
+    all_dataset_raw = np.vstack([np.load('Data/TCGA/TCGA_X_log1p_top2000genes_minority_removed.npy')])
+    all_label = np.concatenate([np.load('Data/TCGA/TCGA_Y_minority_removed.npy')])
 
     unique_labels, counts = np.unique(all_label, return_counts=True)
     num_classes = len(unique_labels)
@@ -30,17 +25,21 @@ if __name__ == '__main__':
     class_names_sorted = ['LumA', 'LumB', 'Basal', 'HER2']
     label_to_name = {sorted_labels[i]: class_names_sorted[i] for i in range(len(sorted_labels))}
 
-    scaler.fit(all_dataset_raw)
-    all_dataset = scaler.transform(all_dataset_raw)
-
     for repeat in range(20):
         print('Repeat: ', repeat)
         # devide all data into train,val and test sets
-        x_train, x_test_val, y_train, y_test_val = train_test_split(all_dataset, all_label,test_size=0.4, stratify = all_label, 
+        x_train_raw, x_test_val_raw, y_train, y_test_val = train_test_split(all_dataset_raw, all_label,test_size=0.4, stratify = all_label, 
                                                                      shuffle=True, random_state=9001+repeat)
-        x_val, x_test, y_val, y_test = train_test_split(x_test_val, y_test_val, test_size=0.5, stratify = y_test_val,
+        x_val_raw, x_test_raw, y_val, y_test = train_test_split(x_test_val_raw, y_test_val, test_size=0.5, stratify = y_test_val,
                                                         random_state=9001+repeat)
         
+        # 只用训练集拟合 scaler，再 transform 到三个集合
+        scaler = StandardScaler()
+        scaler.fit(x_train_raw)
+        x_train = scaler.transform(x_train_raw)
+        x_val   = scaler.transform(x_val_raw)
+        x_test  = scaler.transform(x_test_raw)
+
         break_threshold_low = 0.95 # already get enough generated samples
 
         # parameters used to clean
@@ -120,7 +119,7 @@ if __name__ == '__main__':
 
                 x_low_star = [] #x_positive_star
                 p_value_star = []
-                x_low_cal = np.row_stack([x_low]) # Calibrate samples #x_positive_cal
+                x_low_cal = np.vstack([x_low]) # Calibrate samples #x_positive_cal
                 x_low_uncleaned = [] # uncleaned generated samples #x_positive_uncleaned
                 
                 #SMOTE
@@ -133,17 +132,23 @@ if __name__ == '__main__':
                 #x_low_generated = supply_noise(x_min = x_low_cal, x_maj = x_most_common)['generated']
                 
                 #Latent+SMOTE
-                x_low_generated = supply_latent_smote(x_min = x_low_cal, x_maj = x_most_common, n_components=2000)['generated']
+                x_low_generated = supply_latent_smote(x_min = x_low_cal, x_maj = x_most_common)['generated']
                 
                 x_low_uncleaned = x_low_generated
 
-                x_cal_train = np.row_stack([x_low_cal, x_most_common])
+                x_cal_train = np.vstack([x_low_cal, x_most_common])
                 y_cal_train = np.concatenate([np.ones(len(x_low_cal)), np.zeros(len(x_most_common))])
                 
                 cpsc = CPSC(delta,0.5,temperature) # delta,epsilon,temperature
                 cpsc.fit(x_cal_train = x_cal_train, y_cal_train=y_cal_train)
                 exce_labeled_idx, p_value_exce = cpsc.CPSC_clean(x_new = x_low_generated, excellent_labeled_threshold = 0.9)
                 x_low_generated_exce = x_low_generated[exce_labeled_idx] # excellent generated samples
+
+                # 若本轮未保留任何合成样本，则放弃该类（标记为已处理，避免死循环）
+                if len(exce_labeled_idx) == 0:
+                    print(f"!!! [WARNING] no synthetic sample retained for label={label}; skipping this class")
+                    if_finished -= 1
+                    continue
                 
                 #print("exce rate: ", len(x_low_generated_exce)/len(x_low_generated))
 
@@ -153,12 +158,12 @@ if __name__ == '__main__':
                 results_dict_class_growth['Generated_Count'].append(len(x_low_uncleaned))
                 results_dict_class_growth['Cleaned_Count'].append(len(x_low_generated_exce))
 
-                x_low_cal = np.row_stack([x_low_cal, x_low_generated_exce])
+                x_low_cal = np.vstack([x_low_cal, x_low_generated_exce])
 
-                x_raw_round = np.row_stack([x_raw_round, x_low_uncleaned])
+                x_raw_round = np.vstack([x_raw_round, x_low_uncleaned])
                 y_raw_round = np.concatenate([y_raw_round, np.ones(len(x_low_uncleaned)) * label])
                 
-                x_final = np.row_stack([x_final, x_low_generated_exce])
+                x_final = np.vstack([x_final, x_low_generated_exce])
                 y_final = np.concatenate([y_final, np.ones(len(x_low_generated_exce)) * label])
             
             if if_finished == 0:
@@ -225,7 +230,7 @@ if __name__ == '__main__':
                 results_dict_clean['Clean Roc Test'].append(clean_roc_auc_score_test)
             
         handle = 'Repeat' + str(repeat)
-        directory = 'result_data'
+        directory = 'result_data/TCGA_round_latent'
         if not os.path.exists(directory):
             os.makedirs(directory)
         handle = os.path.join(directory, handle)

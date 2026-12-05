@@ -8,6 +8,7 @@ from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.neighbors import KNeighborsClassifier
+from sklearn.svm import SVC
 from sklearn.discriminant_analysis import QuadraticDiscriminantAnalysis
 from sklearn.metrics import roc_auc_score, accuracy_score, precision_recall_curve, auc, f1_score
 from diffusion_augmentation import supply_diffusion
@@ -15,24 +16,32 @@ from augment_utils import supply_smote, supply_weight, supply_noise, supply_late
 from CPSC import CPSC
 
 if __name__ == '__main__':
-    x_train_raw = np.row_stack([np.load('Data/PneumoniaMNIST/Train_image_features.npy')])
+    x_train_raw = np.vstack([np.load('Data/PneumoniaMNIST/Train_image_features.npy')])
     y_train = np.concatenate([np.load('Data/PneumoniaMNIST/Train_labels.npy')])
     scaler.fit(x_train_raw)
     x_train = scaler.transform(x_train_raw)
 
-    x_val_raw = np.row_stack([np.load('Data/PneumoniaMNIST/Validation_image_features.npy')])
+    x_val_raw = np.vstack([np.load('Data/PneumoniaMNIST/Validation_image_features.npy')])
     y_val = np.concatenate([np.load('Data/PneumoniaMNIST/Validation_labels.npy')])
-    scaler.fit(x_val_raw)
+
     x_val = scaler.transform(x_val_raw)
 
-    x_test_raw = np.row_stack([np.load('Data/PneumoniaMNIST/Test_image_features.npy')])
+    x_test_raw = np.vstack([np.load('Data/PneumoniaMNIST/Test_image_features.npy')])
     y_test = np.concatenate([np.load('Data/PneumoniaMNIST/Test_labels.npy')])
 
-    scaler.fit(x_test_raw)
     x_test = scaler.transform(x_test_raw)
+
+    print(f"[PneumoniaMNIST] data loaded: train={len(y_train)}, val={len(y_val)}, test={len(y_test)}")
+
+    # 提前退出日志（与结果同目录，每次运行重新开始）
+    os.makedirs('result_data', exist_ok=True)
+    with open(os.path.join('result_data', 'early_stop_log.txt'), 'w') as f:
+        f.write("# early-stop log (down_rate, delta, T, repeat)\n")
 
     for repeat in range(20):
         # stratify = all_label
+        print(f"\n===== Repeat {repeat+1} =====")
+
         # get x+ and x-, then cut the number of x+ down
         x_positive = x_train[y_train == 1]
         x_negative = x_train[y_train == 0]
@@ -42,6 +51,7 @@ if __name__ == '__main__':
             num_positive_to_keep = int(num_negative * down_rate) # number of x_positive that need to keep
             indices = np.random.choice(range(len(x_positive)), size = num_positive_to_keep, replace = False)
             x_positive_down = x_positive[indices]
+            print(f"  [DR={down_rate}] pos_down={num_positive_to_keep}, neg={num_negative}")
             
             break_threshold_low = 0.95 # already get enough generated samples
 
@@ -59,19 +69,20 @@ if __name__ == '__main__':
                             'Imbalance Roc Test':[], 'Raw Roc Test':[],'Clean Roc Test': [], 'Noise Roc Test': [], 'Copy Roc Test': []}
 
             #baseline
-            x_positive_baseline = np.row_stack([x_positive_down])
+            x_positive_baseline = np.vstack([x_positive_down])
             x_positive_generated_noise = supply_noise(x_min = x_positive_baseline, x_maj = x_negative)['generated']
             x_positive_generated_copy = supply_weight(x_min = x_positive_baseline, x_maj = x_negative)['generated']
 
             for delta in deltas:
                 for temperature in temperatures:
-                    x_positive_cal = np.row_stack([x_positive_down]) # Calibrate samples
+                    print(f"    [delta={delta}, T={temperature}] start")
+                    x_positive_cal = np.vstack([x_positive_down]) # Calibrate samples
                     x_positive_uncleaned = [] # uncleaned generated samples
                     get_raw_data = 0
 
                     while True:
                         #SMOTE
-                        x_positive_generated = supply_smote(x_min = x_positive_cal, x_maj = x_negative)['generated']
+                        #x_positive_generated = supply_smote(x_min = x_positive_cal, x_maj = x_negative)['generated']
 
                         #Weight
                         #x_positive_generated = supply_weight(x_min = x_positive_cal, x_maj = x_negative)['generated']
@@ -83,24 +94,32 @@ if __name__ == '__main__':
                         #x_positive_generated = supply_diffusion(x_min = x_positive_cal, x_maj = x_negative, diffusion_epochs=500)['generated']
 
                         #Latent_SMOTE
-                        #x_positive_generated = supply_latent_smote(x_min = x_positive_cal, x_maj = x_negative, n_components=20)['generated']
+                        x_positive_generated = supply_latent_smote(x_min = x_positive_cal, x_maj = x_negative, n_components=20)['generated']
 
                         #baseline
                         if get_raw_data == 0:
                             x_positive_uncleaned = x_positive_generated
                             get_raw_data = 1
 
-                        x_cal_train = np.row_stack([x_positive_cal, x_negative])
+                        x_cal_train = np.vstack([x_positive_cal, x_negative])
                         y_cal_train = np.concatenate([np.ones(len(x_positive_cal)), np.zeros(len(x_negative))])
 
                         cpsc = CPSC(delta,0.5,temperature) # delta,epsilon,temperature
                         cpsc.fit(x_cal_train = x_cal_train, y_cal_train=y_cal_train)
                         exce_labeled_idx, p_value_exce = cpsc.CPSC_clean(x_new = x_positive_generated, excellent_labeled_threshold = 0.85)
                         x_positive_generated_exce = x_positive_generated[exce_labeled_idx] # excellent generated samples
+
+                        # stop iterating if no synthetic sample is retained this round (avoid infinite loop)
+                        if len(exce_labeled_idx) == 0:
+                            print(f"!!! [WARNING] no synthetic sample retained this round; stopping early (kept={len(x_positive_cal)}, target={int(len(x_negative) * break_threshold_low)}, delta={delta}, T={temperature})")
+                            with open(os.path.join('result_data', 'early_stop_log.txt'), 'a') as f:
+                                f.write(f"down_rate={down_rate}, delta={delta}, T={temperature}, repeat={repeat}\n")
+                            break
                         
                         #print("exce rate: ", len(x_positive_generated_exce)/len(x_positive_generated))
                         
-                        x_positive_cal = np.row_stack([x_positive_cal, x_positive_generated_exce])
+                        x_positive_cal = np.vstack([x_positive_cal, x_positive_generated_exce])
+                        print(f"      round: generated={len(x_positive_generated)}, kept={len(x_positive_generated_exce)}, pool={len(x_positive_cal)}/{int(len(x_negative) * break_threshold_low)}")
 
                         #last round
                         if len(x_positive_cal) >= len(x_negative) * break_threshold_low :
@@ -109,8 +128,9 @@ if __name__ == '__main__':
                     #Initialize the models to be tested
                     lda_base = LinearDiscriminantAnalysis(solver='lsqr')
                     lr_base = LogisticRegression(max_iter=200)
-                    #rf_base = RandomForestClassifier(100)
+                    rf_base = RandomForestClassifier(n_estimators=100, random_state=42)
                     knn_base = KNeighborsClassifier(n_neighbors=5)
+                    svc_base = SVC(probability=True, random_state=42)
                     #qda_base = QuadraticDiscriminantAnalysis(reg_param=0.5)
                     
                     models = [knn_base]
@@ -125,7 +145,7 @@ if __name__ == '__main__':
                         mdl_copy = models[idx]
 
                         #Fit the model with imbalance data and evaluate the model on the validation set and test set
-                        mdl_imbalance.fit(np.row_stack([x_positive_down, x_negative]), 
+                        mdl_imbalance.fit(np.vstack([x_positive_down, x_negative]), 
                                 np.concatenate([np.ones(len(x_positive_down)), np.zeros(len(x_negative))]))
                         
                         # use validation set to calculate 3 scores
@@ -143,7 +163,7 @@ if __name__ == '__main__':
                         imbalance_roc_auc_score_test = roc_auc_score(y_test, y_prob_imbalance)
 
                         #Fit the model with uncleaned data and evaluate the model on the validation set and test set
-                        mdl_raw.fit(np.row_stack([x_positive_uncleaned, x_positive_down, x_negative]), 
+                        mdl_raw.fit(np.vstack([x_positive_uncleaned, x_positive_down, x_negative]), 
                                 np.concatenate([np.ones(len(x_positive_uncleaned) + len(x_positive_down)), np.zeros(len(x_negative))]))
                         
                         # use validation set to calculate 3 scores
@@ -161,7 +181,7 @@ if __name__ == '__main__':
                         raw_roc_auc_score_test = roc_auc_score(y_test, y_prob_raw)
 
                         #Fit the model with clean training data and evaluate the model on the validation set and test set
-                        mdl_clean.fit(np.row_stack([x_positive_cal, x_negative]), 
+                        mdl_clean.fit(np.vstack([x_positive_cal, x_negative]), 
                                 np.concatenate([np.ones(len(x_positive_cal)), np.zeros(len(x_negative))]))
                         
                         # use validation set to calculate 3 scores
@@ -179,8 +199,8 @@ if __name__ == '__main__':
                         clean_roc_auc_score_test = roc_auc_score(y_test, y_prob_clean)
 
                         # use noise data to calculate 3 scores
-                        mdl_noise.fit(np.row_stack([x_positive_generated_noise, x_positive_down, x_negative]), 
-                                np.concatenate([np.ones(len(x_positive_generated_noise)), np.zeros(len(x_positive_down)), np.zeros(len(x_negative))]))
+                        mdl_noise.fit(np.vstack([x_positive_generated_noise, x_positive_down, x_negative]), 
+                                np.concatenate([np.ones(len(x_positive_generated_noise) + len(x_positive_down)), np.zeros(len(x_negative))]))
                         
                         # use validation set to calculate 3 scores
                         y_pred_val_noise = mdl_noise.predict(x_val)
@@ -197,8 +217,8 @@ if __name__ == '__main__':
                         noise_roc_auc_score_test = roc_auc_score(y_test, y_prob_noise)
 
                         # use copy data to calculate 3 scores
-                        mdl_copy.fit(np.row_stack([x_positive_generated_copy, x_positive_down, x_negative]), 
-                                np.concatenate([np.ones(len(x_positive_generated_copy)), np.zeros(len(x_positive_down)), np.zeros(len(x_negative))]))
+                        mdl_copy.fit(np.vstack([x_positive_generated_copy, x_positive_down, x_negative]), 
+                                np.concatenate([np.ones(len(x_positive_generated_copy) + len(x_positive_down)), np.zeros(len(x_negative))]))
                         
                         # use validation set to calculate 3 scores
                         y_pred_val_copy = mdl_copy.predict(x_val)
@@ -247,6 +267,7 @@ if __name__ == '__main__':
                         results_dict['Clean Roc Test'].append(clean_roc_auc_score_test)
                         results_dict['Noise Roc Test'].append(noise_roc_auc_score_test)
                         results_dict['Copy Roc Test'].append(copy_roc_auc_score_test)
+                        print(f"    [delta={delta}, T={temperature}] done: imbalance_AUROC={imbalance_roc_auc_score_test:.4f}, clean_AUROC={clean_roc_auc_score_test:.4f}, raw_AUROC={raw_roc_auc_score_test:.4f}")
             
             handle = 'Down Rate'+ str(down_rate) +'_Repeat' + str(repeat)
             
